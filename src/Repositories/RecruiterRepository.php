@@ -70,4 +70,76 @@ class RecruiterRepository extends BaseRepository
     {
         return $this->findById($id) !== null;
     }
+
+    /** The primary key is the user id, so lastInsertId() cannot be used. */
+    public function create(array $data, array $types = []): ?object
+    {
+        try {
+            $stmt = $this->pdo->prepare(
+                'INSERT INTO recruiters (id, company_name) VALUES (?, ?)'
+            );
+            $stmt->execute([$data['id'], $data['company_name']]);
+            return $this->findById((int) $data['id']);
+        } catch (PDOException $e) {
+            error_log($this::class . ' create error: ' . $e->getMessage());
+            return null;
+        }
+    }
+
+    public function updateCompanyName(int $userId, string $companyName): bool
+    {
+        $stmt = $this->pdo->prepare('UPDATE recruiters SET company_name = ? WHERE id = ?');
+        return $stmt->execute([$companyName, $userId]);
+    }
+
+    /** Recruiters with at least one active (non-archived) offer. */
+    public function findActiveRecruiters(): array
+    {
+        $stmt = $this->pdo->query(
+            'SELECT DISTINCT r.* FROM recruiters r
+             INNER JOIN job_offers j ON j.recruiter_id = r.id
+             WHERE j.is_archived = 0'
+        );
+        return array_map(fn($row) => $this->toObject($row), $stmt->fetchAll());
+    }
+
+    private function count(string $sql, int $userId): int
+    {
+        $stmt = $this->pdo->prepare($sql);
+        $stmt->execute([$userId]);
+        return (int) $stmt->fetchColumn();
+    }
+
+    public function getJobCount(int $userId): int
+    {
+        return $this->count('SELECT COUNT(*) FROM job_offers WHERE recruiter_id = ?', $userId);
+    }
+
+    public function getActiveJobCount(int $userId): int
+    {
+        return $this->count(
+            'SELECT COUNT(*) FROM job_offers WHERE recruiter_id = ? AND is_archived = 0',
+            $userId
+        );
+    }
+
+    public function getApplicationCount(int $userId): int
+    {
+        return $this->count(
+            'SELECT COUNT(*) FROM applications a
+             INNER JOIN job_offers j ON j.id = a.job_offer_id
+             WHERE j.recruiter_id = ?',
+            $userId
+        );
+    }
+
+    public function getPendingApplicationCount(int $userId): int
+    {
+        return $this->count(
+            "SELECT COUNT(*) FROM applications a
+             INNER JOIN job_offers j ON j.id = a.job_offer_id
+             WHERE j.recruiter_id = ? AND a.status = 'pending'",
+            $userId
+        );
+    }
 }

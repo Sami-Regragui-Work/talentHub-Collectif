@@ -23,40 +23,34 @@ class AuthController
 
     public function showRegister(): void
     {
-        if ($this->auth_service->isLoggedIn()) {
-            $this->redirectToDashboard();
-            return;
-        }
-
-        $errors = $_SESSION['errors'] ?? [];
-        unset($_SESSION['errors']);
-
-        View::render('auth/register.twig', ['errors' => $errors]);
+        $old = $_SESSION['old'] ?? [];
+        unset($_SESSION['old']);
+        View::render('auth/register.twig', ['old' => $old]);
     }
 
     public function register(): void
     {
         $errors = [];
 
-        if (empty($_POST['name'])) {
-            $errors[] = "name is required";
+        if (empty(trim($_POST['name'] ?? ''))) {
+            $errors[] = "Name is required";
         }
-        if (empty($_POST['email']) || !filter_var($_POST['email'], FILTER_VALIDATE_EMAIL)) {
+        if (empty($_POST['email']) || !filter_var(trim($_POST['email']), FILTER_VALIDATE_EMAIL)) {
             $errors[] = "Valid email is required";
         }
         if (empty($_POST['password']) || strlen($_POST['password']) < 6) {
             $errors[] = "Password must be at least 6 characters";
         }
-        if (empty($_POST['role']) || !in_array($_POST['role'], ['candidate', 'recruiter'])) {
+        if (empty($_POST['role']) || !in_array($_POST['role'], ['candidate', 'recruiter'], true)) {
             $errors[] = "Valid role is required";
         }
-
-        if ($_POST['role'] === 'recruiter' && empty($_POST['company_name'])) {
+        if (($_POST['role'] ?? '') === 'recruiter' && empty(trim($_POST['company_name'] ?? ''))) {
             $errors[] = "Company name is required for recruiters";
         }
 
         if (!empty($errors)) {
             $_SESSION['errors'] = $errors;
+            $_SESSION['old'] = $this->oldInput();
             header('Location: /register');
             exit;
         }
@@ -65,17 +59,13 @@ class AuthController
             'name' => $_POST['name'],
             'email' => $_POST['email'],
             'password' => $_POST['password'],
-            'role_name' => $_POST['role']
+            'role_name' => $_POST['role'],
+            'company_name' => $_POST['company_name'] ?? null,
         ];
 
-        if ($_POST['role'] === 'recruiter') {
-            $data['company_name'] = $_POST['company_name'];
-        }
-
-        $success = $this->auth_service->register($data);
-
-        if (!$success) {
+        if (!$this->auth_service->register($data)) {
             $_SESSION['errors'] = ["Email already exists"];
+            $_SESSION['old'] = $this->oldInput();
             header('Location: /register');
             exit;
         }
@@ -87,36 +77,23 @@ class AuthController
 
     public function showLogin(): void
     {
-        if ($this->auth_service->isLoggedIn()) {
-            $this->redirectToDashboard();
-            return;
-        }
-
-        $errors = $_SESSION['errors'] ?? [];
-        $success = $_SESSION['success'] ?? null;
-        unset($_SESSION['errors'], $_SESSION['success']);
-
-        View::render('auth/login.twig', [
-            'errors' => $errors,
-            'success' => $success
-        ]);
+        $old = $_SESSION['old'] ?? [];
+        unset($_SESSION['old']);
+        View::render('auth/login.twig', ['old' => $old]);
     }
 
     public function login(): void
     {
-        $errors = [];
-
         if (empty($_POST['email']) || empty($_POST['password'])) {
-            $errors[] = "Email and password are required";
-            $_SESSION['errors'] = $errors;
+            $_SESSION['errors'] = ["Email and password are required"];
+            $_SESSION['old'] = ['email' => $_POST['email'] ?? ''];
             header('Location: /login');
             exit;
         }
 
-        $success = $this->auth_service->login($_POST['email'], $_POST['password']);
-
-        if (!$success) {
+        if (!$this->auth_service->login($_POST['email'], $_POST['password'])) {
             $_SESSION['errors'] = ["Invalid email or password"];
+            $_SESSION['old'] = ['email' => $_POST['email']];
             header('Location: /login');
             exit;
         }
@@ -127,7 +104,18 @@ class AuthController
     public function logout(): void
     {
         $this->auth_service->logout();
+        $_SESSION['success'] = "You have been logged out.";
         header('Location: /login');
         exit;
+    }
+
+    private function oldInput(): array
+    {
+        return [
+            'name' => $_POST['name'] ?? '',
+            'email' => $_POST['email'] ?? '',
+            'role' => $_POST['role'] ?? '',
+            'company_name' => $_POST['company_name'] ?? '',
+        ];
     }
 }

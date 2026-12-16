@@ -2,78 +2,96 @@
 
 namespace App\Services;
 
-use App\Models\Cv;
-use App\Repositories\CvRepository;
+use App\Models\CV;
+use App\Repositories\CVRepository;
+use PDO;
 
-class CvService
+/**
+ * CV uploads are stored in private storage/cvs/<userId>/ (outside public/)
+ * and only served through the authorized download route.
+ */
+class CVService
 {
-    private CvRepository $cvRepo;
+    private CVRepository $cvRepo;
     private string $uploadDir;
     private array $allowedExtensions = ['pdf', 'doc', 'docx'];
-    private int $maxFileSize = 5242880; 
+    private array $allowedMimes = [
+        'application/pdf',
+        'application/msword',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        // Some servers report .docx (a zip) with the generic zip mime.
+        'application/zip',
+    ];
+    private int $maxFileSize = 5242880; // 5 MB
 
     public function __construct()
     {
-        $this->cvRepo = new CvRepository();
-        $this->uploadDir = __DIR__ . '/../../public/uploads/cvs';
-        
-        
-        if (!is_dir($this->uploadDir)) {
-            mkdir($this->uploadDir, 0755, true);
-        }
+        $this->cvRepo = new CVRepository();
+        $this->uploadDir = __DIR__ . '/../../storage/cvs';
     }
 
-    public function uploadCv(array $file, int $userId): ?Cv
+    public function validateCvFile(array $file): array
     {
-        
-        if (!isset($file['tmp_name']) || $file['error'] !== UPLOAD_ERR_OK) {
-            error_log("CV upload error: Invalid file upload");
-            return null;
+        $errors = [];
+
+        if (!isset($file['tmp_name']) || ($file['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK) {
+            $errors[] = "CV file upload failed";
+            return $errors;
         }
 
-        
         if ($file['size'] > $this->maxFileSize) {
-            error_log("CV upload error: File too large");
-            return null;
+            $errors[] = "CV file size must be less than 5MB";
         }
 
-        
         $extension = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-        if (!in_array($extension, $this->allowedExtensions)) {
-            error_log("CV upload error: Invalid file type");
+        if (!in_array($extension, $this->allowedExtensions, true)) {
+            $errors[] = "Only PDF, DOC, and DOCX files are allowed for the CV";
+        }
+
+        $mime = mime_content_type($file['tmp_name']);
+        if (!in_array($mime, $this->allowedMimes, true)) {
+            $errors[] = "CV must be a PDF or Word document";
+        }
+
+        return $errors;
+    }
+
+    public function uploadCv(array $file, int $userId): ?CV
+    {
+        if ($this->validateCvFile($file)) {
             return null;
         }
 
-        
         $userDir = $this->uploadDir . '/' . $userId;
         if (!is_dir($userDir)) {
             mkdir($userDir, 0755, true);
         }
 
-        
-        $filename = date('Ymd_His') . '_' . preg_replace('/[^a-zA-Z0-9._-]/', '', $file['name']);
+        $extension = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+        $filename = bin2hex(random_bytes(16)) . '.' . $extension;
         $filePath = $userDir . '/' . $filename;
 
-    
         if (!move_uploaded_file($file['tmp_name'], $filePath)) {
             error_log("CV upload error: Failed to move file");
             return null;
         }
 
-        
-        $relativePath = '/uploads/cvs/' . $userId . '/' . $filename;
-        $cvId = $this->cvRepo->create($relativePath, $file['name']);
+        $relativePath = 'storage/cvs/' . $userId . '/' . $filename;
+        $cv = $this->cvRepo->create([
+            'user_id' => $userId,
+            'path' => $relativePath,
+            'filename' => basename($file['name']),
+        ], [PDO::PARAM_INT, PDO::PARAM_STR, PDO::PARAM_STR]);
 
-        if (!$cvId) {
-            
+        if (!$cv) {
             unlink($filePath);
             return null;
         }
 
-        return $this->cvRepo->findById($cvId);
+        return $cv;
     }
 
-    public function getCv(int $cvId): ?Cv
+    public function getCv(int $cvId): ?CV
     {
         return $this->cvRepo->findById($cvId);
     }
@@ -83,6 +101,11 @@ class CvService
         return $this->cvRepo->findByUserId($userId);
     }
 
+    public function getLatestCvByUser(int $userId): ?CV
+    {
+        return $this->cvRepo->findLatestByUserId($userId);
+    }
+
     public function deleteCv(int $cvId): bool
     {
         $cv = $this->cvRepo->findById($cvId);
@@ -90,16 +113,15 @@ class CvService
             return false;
         }
 
-        
         $absolutePath = $cv->getAbsolutePath();
-        if (file_exists($absolutePath)) {
+        if ($absolutePath && file_exists($absolutePath)) {
             unlink($absolutePath);
         }
 
-    
         return $this->cvRepo->delete($cvId);
     }
 
+    /** @return array{path: string, filename: string, mime: string}|null */
     public function downloadCv(int $cvId): ?array
     {
         $cv = $this->cvRepo->findById($cvId);
@@ -108,35 +130,17 @@ class CvService
         }
 
         $absolutePath = $cv->getAbsolutePath();
-        if (!file_exists($absolutePath)) {
+        // Never serve anything outside the private CV storage directory.
+        $storageRoot = realpath($this->uploadDir);
+        $realPath = $absolutePath ? realpath($absolutePath) : false;
+        if (!$storageRoot || !$realPath || !str_starts_with($realPath, $storageRoot)) {
             return null;
         }
 
         return [
-            'path' => $absolutePath,
-            'filename' => $cv->getFilename(),
-            'mime' => mime_content_type($absolutePath)
+            'path' => $realPath,
+            'filename' => $cv->getFilename() ?: basename($realPath),
+            'mime' => mime_content_type($realPath) ?: 'application/octet-stream',
         ];
-    }
-
-    public function validateCvFile(array $file): array
-    {
-        $errors = [];
-
-        if (!isset($file['tmp_name']) || $file['error'] !== UPLOAD_ERR_OK) {
-            $errors[] = "File upload failed";
-            return $errors;
-        }
-
-        if ($file['size'] > $this->maxFileSize) {
-            $errors[] = "File size must be less than 5MB";
-        }
-
-        $extension = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
-        if (!in_array($extension, $this->allowedExtensions)) {
-            $errors[] = "Only PDF, DOC, and DOCX files are allowed";
-        }
-
-        return $errors;
     }
 }

@@ -1,0 +1,12 @@
+# Route everything through public/ and keep the rest private.
+<IfModule mod_rewrite.c>
+    RewriteEngine On
+    RewriteRule ^$ public/ [L]
+    RewriteRule (.*) public/$1 [L]
+</IfModule>
+
+<FilesMatch "\.(env|sql|md|json|lock|log)$">
+    Require all denied
+</FilesMatch>
+
+Options -Indexes

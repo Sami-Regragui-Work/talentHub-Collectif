@@ -7,12 +7,14 @@ class CV
     private int $id;
     private ?string $path;
     private ?string $filename;
+    private ?int $userId;
 
     public function __construct(array $data)
     {
         $this->id = (int) $data['id'];
         $this->path = $data['path'] ?? null;
         $this->filename = $data['filename'] ?? null;
+        $this->userId = isset($data['user_id']) ? (int) $data['user_id'] : null;
     }
 
     public function getId(): int
@@ -28,6 +30,11 @@ class CV
     public function getFilename(): ?string
     {
         return $this->filename;
+    }
+
+    public function getUserId(): ?int
+    {
+        return $this->userId;
     }
 
     public function setPath(?string $path): void
@@ -46,6 +53,6 @@ class CV
         if ($this->path === null) {
             return '';
         }
-        return __DIR__ . '/../../public' . $this->path;
+        return __DIR__ . '/../../' . ltrim($this->path, '/');
     }
 }

@@ -43,6 +43,27 @@ class UserRepository extends BaseRepository
         return $this->findBy(['role_name' => $role_name], [PDO::PARAM_STR]);
     }
 
+    public function updateProfile(int $id, array $data): void
+    {
+        $this->assertIdentifiers(array_keys($data));
+        $setClause = implode(', ', array_map(fn($f) => "{$f} = ?", array_keys($data)));
+        $stmt = $this->pdo->prepare("UPDATE users SET {$setClause} WHERE id = ?");
+        $stmt->execute([...array_values($data), $id]);
+    }
+
+    public function updatePassword(int $id, string $password): void
+    {
+        $stmt = $this->pdo->prepare('UPDATE users SET password = ? WHERE id = ?');
+        $stmt->execute([password_hash($password, PASSWORD_DEFAULT), $id]);
+    }
+
+    public function emailExistsForOther(string $email, int $id): bool
+    {
+        $stmt = $this->pdo->prepare('SELECT COUNT(*) FROM users WHERE email = ? AND id <> ?');
+        $stmt->execute([$email, $id]);
+        return $stmt->fetchColumn() > 0;
+    }
+
     public function emailExists(string $email): bool
     {
         try {

@@ -1,0 +1,29 @@
+{% extends "layout.twig" %}
+{% block title %}Offers - Talent HUB{% endblock %}
+{% block content %}
+    <h1 class="text-3xl font-bold text-white mb-6">All offers</h1>
+    <div class="space-y-4">
+        {% for job in jobs %}
+            <article class="bg-gray-800/90 backdrop-blur-sm rounded-xl p-6 shadow-2xl border-2 border-gray-700/50">
+                <div class="flex flex-wrap justify-between gap-2">
+                    <h2 class="text-xl font-semibold text-white">{{ job.title }}
+                        {% if job.isArchived %}<span class="text-xs bg-gray-700 rounded-full px-3 py-1">archived</span>{% endif %}
+                    </h2>
+                    <span class="text-gray-400 text-sm">{{ job.recruiter.companyName }}</span>
+                </div>
+                <p class="text-gray-400 text-sm mt-1">{{ job.category.name }} &middot; {{ job.createdAt|date('Y-m-d') }}{% if job.salary %} &middot; {{ job.salary|number_format(0, '.', ' ') }}{% endif %}</p>
+                <div class="flex gap-3 mt-4">
+                    {% if job.isArchived %}
+                        <form method="POST" action="/admin/jobs/{{ job.id }}/restore" class="inline"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                            <button type="submit" class="bg-green-700 hover:bg-green-800 text-white font-medium py-2 px-5 rounded-lg border border-green-600 transition-all duration-200">Restore</button></form>
+                    {% else %}
+                        <form method="POST" action="/admin/jobs/{{ job.id }}/archive" class="inline"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                            <button type="submit" class="bg-red-700 hover:bg-red-800 text-white font-medium py-2 px-5 rounded-lg border border-red-600 transition-all duration-200">Archive</button></form>
+                    {% endif %}
+                </div>
+            </article>
+        {% else %}
+            <p class="text-gray-400">No offers yet.</p>
+        {% endfor %}
+    </div>
+{% endblock %}

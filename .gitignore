@@ -1,4 +1,7 @@
 vendor/
 .env
 test.php
-php-error.log
+*.log
+logs/*.log
+storage/cvs/*
+!storage/cvs/.gitkeep

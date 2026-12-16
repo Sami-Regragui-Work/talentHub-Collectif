@@ -1,0 +1,33 @@
+{% extends "layout.twig" %}
+{% block title %}{{ job.title }} - Talent HUB{% endblock %}
+{% block content %}
+    <article class="bg-gray-800/90 backdrop-blur-sm rounded-xl p-6 shadow-2xl border-2 border-gray-700/50 space-y-4">
+        <div class="flex flex-wrap justify-between gap-2">
+            <h1 class="text-3xl font-bold text-white">{{ job.title }}</h1>
+            {% if job.salary %}<span class="text-green-400 text-xl font-medium">{{ job.salary|number_format(0, '.', ' ') }}</span>{% endif %}
+        </div>
+        <p class="text-gray-400">
+            {{ job.recruiter.companyName }} &middot; {{ job.category.name }} &middot; published {{ job.createdAt|date('Y-m-d') }}
+        </p>
+        <div class="flex flex-wrap gap-2">
+            {% for tag in job.tags %}
+                <span class="text-xs bg-gray-700 text-gray-200 rounded-full px-3 py-1">{{ tag.name }}</span>
+            {% endfor %}
+        </div>
+        <p class="text-gray-200 whitespace-pre-line">{{ job.description }}</p>
+
+        <div class="pt-4 border-t border-gray-700">
+            {% if current_role == 'candidate' %}
+                {% if has_applied %}
+                    <p class="text-green-300">You have already applied to this job.
+                        <a href="/candidate/applications" class="text-blue-400 hover:text-blue-300">See my applications</a></p>
+                {% else %}
+                    <a href="/jobs/{{ job.id }}/apply" class="inline-block bg-blue-700 hover:bg-blue-800 text-white font-medium py-3 px-6 rounded-lg border border-blue-600 transition-all duration-200">Apply now</a>
+                {% endif %}
+            {% elseif not current_role %}
+                <a href="/login" class="inline-block bg-blue-700 hover:bg-blue-800 text-white font-medium py-3 px-6 rounded-lg border border-blue-600 transition-all duration-200">Login to apply</a>
+            {% endif %}
+        </div>
+    </article>
+    <p class="mt-6"><a href="/jobs" class="text-blue-400 hover:text-blue-300">&larr; All job offers</a></p>
+{% endblock %}

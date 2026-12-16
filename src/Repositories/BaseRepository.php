@@ -19,6 +19,16 @@ abstract class BaseRepository
 
     abstract public function toObject(array $data): object;
 
+    /** Dynamic column names come from code, never from user input; enforce it. */
+    protected function assertIdentifiers(array $fields): void
+    {
+        foreach ($fields as $field) {
+            if (!preg_match('/^[a-z_][a-z0-9_]*$/', $field)) {
+                throw new \InvalidArgumentException("Invalid column name: {$field}");
+            }
+        }
+    }
+
     protected function findBy(array $conditions = [], array $types = []): array
     {
         try {
@@ -36,6 +46,7 @@ abstract class BaseRepository
                 return [];
             } else {
                 $fields = array_keys($conditions);
+                $this->assertIdentifiers($fields);
                 $values = array_values($conditions);
                 $whereClause = implode(' AND ', array_map(fn($field) => "{$field} = ?", $fields));
 
@@ -81,6 +92,7 @@ abstract class BaseRepository
         try {
             $table = $this->getTableName();
             $fields = array_keys($data);
+            $this->assertIdentifiers($fields);
             $values = array_values($data);
             $placeholders = array_fill(0, count($fields), '?');
 
@@ -113,6 +125,7 @@ abstract class BaseRepository
     {
         try {
             $table = $this->getTableName();
+            $this->assertIdentifiers(array_keys($data));
             $setClause = implode(', ', array_map(fn($field) => "{$field} = ?", array_keys($data)));
             $values = array_values($data);
 

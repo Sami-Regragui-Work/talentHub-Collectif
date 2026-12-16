@@ -106,6 +106,37 @@ class ApplicationRepository extends BaseRepository
         }
     }
 
+    public function findByRecruiterId(int $recruiterId): array
+    {
+        return $this->findByRecruiter($recruiterId, null);
+    }
+
+    public function findPendingByRecruiterId(int $recruiterId): array
+    {
+        return $this->findByRecruiter($recruiterId, 'pending');
+    }
+
+    private function findByRecruiter(int $recruiterId, ?string $status): array
+    {
+        try {
+            $sql = 'SELECT a.* FROM applications a
+                    INNER JOIN job_offers j ON j.id = a.job_offer_id
+                    WHERE j.recruiter_id = ?';
+            $params = [$recruiterId];
+            if ($status !== null) {
+                $sql .= ' AND a.status = ?';
+                $params[] = $status;
+            }
+            $sql .= ' ORDER BY a.applied_at DESC';
+            $stmt = $this->pdo->prepare($sql);
+            $stmt->execute($params);
+            return array_map(fn($row) => $this->toObject($row), $stmt->fetchAll());
+        } catch (PDOException $e) {
+            error_log($this::class . ' findByRecruiter error: ' . $e->getMessage());
+            return [];
+        }
+    }
+
     public function countByJobOfferId(int $jobOfferId): int
     {
         try {

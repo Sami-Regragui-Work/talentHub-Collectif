@@ -27,6 +27,6 @@ class Recruiter extends User
     
     public function canPublishJobs(): bool
     {
-        return $this->getRole()->getStringName() == RoleName::RECRUITER;
+        return $this->getRole()->getName() === RoleName::RECRUITER;
     }
 }

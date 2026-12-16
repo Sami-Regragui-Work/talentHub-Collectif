@@ -4,22 +4,27 @@ namespace App\Controllers;
 
 use App\Repositories\ApplicationRepository;
 use App\Repositories\JobRepository;
+use App\Services\ApplicationService;
 use App\Services\AuthService;
+use App\Services\CVService;
 use App\View;
 
 class ApplicationController
 {
     private ApplicationRepository $applicationRepository;
     private JobRepository $jobRepository;
+    private ApplicationService $applicationService;
+    private CVService $cvService;
     private AuthService $authService;
 
     public function __construct()
     {
         $this->applicationRepository = new ApplicationRepository();
         $this->jobRepository = new JobRepository();
+        $this->applicationService = new ApplicationService();
+        $this->cvService = new CVService();
         $this->authService = new AuthService();
     }
-
 
     public function create(int $jobId): void
     {
@@ -38,33 +43,50 @@ class ApplicationController
             exit;
         }
 
-        $errors = $_SESSION['errors'] ?? [];
-        unset($_SESSION['errors']);
-
         View::render('candidate/applications/create.twig', [
             'user' => $user,
             'job' => $job,
-            'errors' => $errors
+            'profile_cv' => $this->cvService->getLatestCvByUser($user->getId()),
         ]);
     }
 
-
     public function store(int $jobId): void
     {
-        $errors = [];
         $user = $this->authService->getCurrentUser();
+        $job = $this->jobRepository->findById($jobId);
 
+        if (!$job || $job->getIsArchived()) {
+            $_SESSION['errors'] = ["Job not found"];
+            header('Location: /jobs');
+            exit;
+        }
+        if ($this->applicationRepository->hasUserApplied($user->getId(), $jobId)) {
+            $_SESSION['errors'] = ["You have already applied to this job"];
+            header("Location: /jobs/$jobId");
+            exit;
+        }
 
-        if (empty($_POST['cover_letter']) || strlen(trim($_POST['cover_letter'])) < 50) {
+        $errors = [];
+        $coverLetter = trim($_POST['cover_letter'] ?? '');
+        if (strlen($coverLetter) < 50) {
             $errors[] = "Cover letter must be at least 50 characters";
         }
 
-
-        $cvPath = null;
-        if (isset($_FILES['cv']) && $_FILES['cv']['error'] === UPLOAD_ERR_OK) {
-            $cvPath = $this->uploadCV($_FILES['cv'], $errors);
+        // A fresh upload wins; otherwise fall back to the profile CV.
+        $cv = null;
+        $hasUpload = isset($_FILES['cv'])
+            && ($_FILES['cv']['error'] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_NO_FILE;
+        if ($hasUpload) {
+            $errors = array_merge($errors, $this->cvService->validateCvFile($_FILES['cv']));
+            if (empty($errors)) {
+                $cv = $this->cvService->uploadCv($_FILES['cv'], $user->getId());
+                if (!$cv) $errors[] = "Failed to upload CV";
+            }
         } else {
-            $errors[] = "CV file is required";
+            $cv = $this->cvService->getLatestCvByUser($user->getId());
+            if (!$cv) {
+                $errors[] = "CV file is required (upload one here or on your profile)";
+            }
         }
 
         if (!empty($errors)) {
@@ -73,18 +95,14 @@ class ApplicationController
             exit;
         }
 
+        $application = $this->applicationService->apply(
+            $user->getId(),
+            $jobId,
+            $cv->getId(),
+            $coverLetter
+        );
 
-        $applicationData = [
-            'user_id' => $user['id'],
-            'job_id' => $jobId,
-            'cover_letter' => htmlspecialchars(trim($_POST['cover_letter']), ENT_QUOTES, 'UTF-8'),
-            'cv_path' => $cvPath,
-            'status' => 'pending'
-        ];
-
-        $success = $this->applicationRepository->create($applicationData);
-
-        if ($success) {
+        if ($application) {
             $_SESSION['success'] = "Application submitted successfully!";
             header('Location: /candidate/applications');
         } else {
@@ -94,218 +112,147 @@ class ApplicationController
         exit;
     }
 
-
-    private function uploadCV(array $file, array &$errors): ?string
-    {
-        $allowedTypes = [
-            'application/pdf',
-            'application/msword',
-            'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
-        ];
-        $maxSize = 10 * 1024 * 1024; // 10MB
-
-
-        $finfo = finfo_open(FILEINFO_MIME_TYPE);
-        $mimeType = finfo_file($finfo, $file['tmp_name']);
-        unset($finfo);
-
-        if (!in_array($mimeType, $allowedTypes)) {
-            $errors[] = "CV must be a PDF or Word document";
-            return null;
-        }
-
-
-        if ($file['size'] > $maxSize) {
-            $errors[] = "CV file size must not exceed 10MB";
-            return null;
-        }
-
-
-        $extension = pathinfo($file['name'], PATHINFO_EXTENSION);
-        $filename = uniqid('cv_', true) . '.' . $extension;
-
-
-        $uploadDir = __DIR__ . '/../../storage/cvs/';
-        if (!is_dir($uploadDir)) {
-            mkdir($uploadDir, 0755, true);
-        }
-
-        $destination = $uploadDir . $filename;
-
-        if (move_uploaded_file($file['tmp_name'], $destination)) {
-            return 'storage/cvs/' . $filename;
-        }
-
-        $errors[] = "Failed to upload CV";
-        return null;
-    }
-
-
     public function candidateApplications(): void
     {
         $user = $this->authService->getCurrentUser();
-        $applications = $this->applicationRepository->findByUserId($user['id']);
-
-        $success = $_SESSION['success'] ?? null;
-        $errors = $_SESSION['errors'] ?? [];
-        unset($_SESSION['success'], $_SESSION['errors']);
 
         View::render('candidate/applications/index.twig', [
             'user' => $user,
-            'applications' => $applications,
-            'success' => $success,
-            'errors' => $errors
+            'applications' => $this->applicationRepository->findByUserId($user->getId()),
         ]);
     }
 
+    public function withdraw(int $id): void
+    {
+        $user = $this->authService->getCurrentUser();
+        $success = $this->applicationService->withdrawApplication($id, $user->getId());
+
+        $_SESSION[$success ? 'success' : 'errors'] = $success
+            ? "Application withdrawn."
+            : ["Only a pending application of yours can be withdrawn"];
+        header('Location: /candidate/applications');
+        exit;
+    }
 
     public function jobApplications(int $jobId): void
     {
         $user = $this->authService->getCurrentUser();
-        $job = $this->jobRepository->findById($jobId);
-
-        if (!$job || $job->getRecruiter()->getId() !== $user->getId()) {
-            $_SESSION['errors'] = ["Job not found or unauthorized"];
-            header('Location: /recruiter/jobs');
-            exit;
-        }
-
-        $applications = $this->applicationRepository->findByJobOfferId($jobId);
-
-        $success = $_SESSION['success'] ?? null;
-        $errors = $_SESSION['errors'] ?? [];
-        unset($_SESSION['success'], $_SESSION['errors']);
+        $job = $this->ownedJob($jobId, $user->getId());
 
         View::render('recruiter/applications/index.twig', [
             'user' => $user,
             'job' => $job,
-            'applications' => $applications,
-            'success' => $success,
-            'errors' => $errors
+            'applications' => $this->applicationRepository->findByJobOfferId($jobId),
         ]);
     }
 
+    /** Every application received by the recruiter, across their offers. */
+    public function recruiterApplications(): void
+    {
+        $user = $this->authService->getCurrentUser();
+
+        View::render('recruiter/applications/all.twig', [
+            'user' => $user,
+            'applications' => $this->applicationRepository
+                ->findByRecruiterId($user->getId()),
+        ]);
+    }
 
     public function show(int $id): void
     {
         $user = $this->authService->getCurrentUser();
-        $application = $this->applicationRepository->findById($id);
-
-        if (!$application) {
-            $_SESSION['errors'] = ["Application not found"];
-            header('Location: /recruiter/jobs');
-            exit;
-        }
-
-        if ($application->getJob()->getRecruiter()->getId() !== $user->getId()) {
-            $_SESSION['errors'] = ["Unauthorized access"];
-            header('Location: /recruiter/jobs');
-            exit;
-        }
+        $application = $this->ownedApplication($id, $user->getId());
 
         View::render('recruiter/applications/show.twig', [
             'user' => $user,
-            'application' => $application
+            'application' => $application,
         ]);
     }
 
-
     public function accept(int $id): void
     {
-        $user = $this->authService->getCurrentUser();
-        $application = $this->applicationRepository->findById($id);
-
-        if (!$application) {
-            $_SESSION['errors'] = ["Application not found"];
-            header('Location: /recruiter/jobs');
-            exit;
-        }
-
-        if ($application->getJob()->getRecruiter()->getId() !== $user->getId()) {
-            $_SESSION['errors'] = ["Unauthorized"];
-            header('Location: /recruiter/jobs');
-            exit;
-        }
-
-        $success = $this->applicationRepository->updateStatus($id, 'accepted');
-
-        if ($success) {
-            $_SESSION['success'] = "Application accepted!";
-        } else {
-            $_SESSION['errors'] = ["Failed to accept application"];
-        }
-
-        header("Location: /recruiter/jobs/{$application->getJob()->getId()}/applications");
-        exit;
+        $this->changeStatus($id, 'accepted');
     }
-
 
     public function reject(int $id): void
     {
-        $user = $this->authService->getCurrentUser();
-        $application = $this->applicationRepository->findById($id);
-
-        if (!$application) {
-            $_SESSION['errors'] = ["Application not found"];
-            header('Location: /recruiter/jobs');
-            exit;
-        }
-
-        if ($application->getJob()->getRecruiter()->getId() !== $user->getId()) {
-            $_SESSION['errors'] = ["Unauthorized"];
-            header('Location: /recruiter/jobs');
-            exit;
-        }
-
-        $success = $this->applicationRepository->updateStatus($id, 'rejected');
-
-        if ($success) {
-            $_SESSION['success'] = "Application rejected!";
-        } else {
-            $_SESSION['errors'] = ["Failed to reject application"];
-        }
-
-        header("Location: /recruiter/jobs/{$application->getJob()->getId()}/applications");
-        exit;
+        $this->changeStatus($id, 'rejected');
     }
 
+    public function pending(int $id): void
+    {
+        $this->changeStatus($id, 'pending');
+    }
 
+    /** CV download: the owning recruiter or the candidate themselves. */
     public function downloadCV(int $id): void
     {
         $user = $this->authService->getCurrentUser();
         $application = $this->applicationRepository->findById($id);
 
-        if (!$application) {
-            $_SESSION['errors'] = ["Application not found"];
-            header('Location: /recruiter/jobs');
-            exit;
-        }
-
-        if ($application->getJob()->getRecruiter()->getId() !== $user->getId()) {
+        $allowed = $application && (
+            $application->getJob()->getRecruiter()->getId() === $user->getId()
+            || $application->getCandidate()->getId() === $user->getId()
+        );
+        if (!$allowed) {
             $_SESSION['errors'] = ["Unauthorized"];
-            header('Location: /recruiter/jobs');
+            header('Location: /jobs');
             exit;
         }
 
         $cv = $application->getCv();
-        if (!$cv) {
-            $_SESSION['errors'] = ["CV not found"];
-            header("Location: /recruiter/jobs/{$application->getJob()->getId()}/applications");
-            exit;
-        }
-
-        $cvPath = __DIR__ . '/../../' . $cv->getPath();
-
-        if (!file_exists($cvPath)) {
+        $file = $cv ? $this->cvService->downloadCv($cv->getId()) : null;
+        if (!$file) {
             $_SESSION['errors'] = ["CV file not found"];
-            header("Location: /recruiter/jobs/{$application->getJob()->getId()}/applications");
+            header('Location: /candidate/applications');
             exit;
         }
 
-        header('Content-Type: application/octet-stream');
-        header('Content-Disposition: attachment; filename="' . basename($cvPath) . '"');
-        header('Content-Length: ' . filesize($cvPath));
-        readfile($cvPath);
+        header('Content-Type: ' . $file['mime']);
+        header('Content-Disposition: attachment; filename="'
+            . str_replace('"', '', $file['filename']) . '"');
+        header('Content-Length: ' . filesize($file['path']));
+        readfile($file['path']);
         exit;
+    }
+
+    private function changeStatus(int $id, string $status): void
+    {
+        $user = $this->authService->getCurrentUser();
+        $application = $this->ownedApplication($id, $user->getId());
+
+        $success = $this->applicationRepository->updateStatus($id, $status) !== null;
+        $_SESSION[$success ? 'success' : 'errors'] = $success
+            ? "Application marked as {$status}."
+            : ["Failed to update application status"];
+
+        $back = $_POST['back'] ?? '';
+        header('Location: ' . ($back === 'all'
+            ? '/recruiter/applications'
+            : "/recruiter/jobs/{$application->getJob()->getId()}/applications"));
+        exit;
+    }
+
+    private function ownedJob(int $jobId, int $recruiterId)
+    {
+        $job = $this->jobRepository->findById($jobId);
+        if (!$job || $job->getRecruiter()->getId() !== $recruiterId) {
+            $_SESSION['errors'] = ["Job not found or unauthorized"];
+            header('Location: /recruiter/jobs');
+            exit;
+        }
+        return $job;
+    }
+
+    private function ownedApplication(int $id, int $recruiterId)
+    {
+        $application = $this->applicationRepository->findById($id);
+        if (!$application
+            || $application->getJob()->getRecruiter()->getId() !== $recruiterId) {
+            $_SESSION['errors'] = ["Application not found or unauthorized"];
+            header('Location: /recruiter/jobs');
+            exit;
+        }
+        return $application;
     }
 }

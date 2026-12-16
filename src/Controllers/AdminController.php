@@ -3,6 +3,10 @@
 namespace App\Controllers;
 
 use App\Interfaces\DashboardInterface;
+use App\Repositories\CategoryRepository;
+use App\Repositories\JobRepository;
+use App\Repositories\RecruiterRepository;
+use App\Repositories\TagRepository;
 use App\Repositories\UserRepository;
 use App\Services\AuthService;
 use App\View;
@@ -18,17 +22,22 @@ class AdminController implements DashboardInterface
 
     public function dashboard(): void
     {
-        $user = $this->authService->getCurrentUser();
-        $user_repo = new UserRepository();
+        $userRepo = new UserRepository();
+        $jobRepo = new JobRepository();
+        $categoryRepo = new CategoryRepository();
+        $tagRepo = new TagRepository();
+        $recruiterRepo = new RecruiterRepository();
 
-        $users = $user_repo->findAll();
-        $candidates = $user_repo->findByRoleName("candidate");
-        $recruiters = $user_repo->findByRoleName("recruiter");
         View::render('admin/dashboard.twig', [
-            'user' => $user,
-            'users' => count($users),
-            'candidates' => count($candidates),
-            'recruiters' => count($recruiters),
+            'user' => $this->authService->getCurrentUser(),
+            'users' => count($userRepo->findAll()),
+            'candidates' => count($userRepo->findByRoleName('candidate')),
+            'recruiters' => count($userRepo->findByRoleName('recruiter')),
+            'active_recruiters' => count($recruiterRepo->findActiveRecruiters()),
+            'active_jobs' => count($jobRepo->findActive()),
+            'archived_jobs' => count($jobRepo->findArchived()),
+            'categories_with_count' => $categoryRepo->findAllWithJobCount(),
+            'popular_tags' => $tagRepo->findPopular(5),
         ]);
     }
 }

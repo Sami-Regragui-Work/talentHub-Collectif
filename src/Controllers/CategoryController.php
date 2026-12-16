@@ -2,173 +2,95 @@
 
 namespace App\Controllers;
 
-use App\Repositories\CategoryRepository;
 use App\Services\AuthService;
+use App\Services\CategoryService;
 use App\View;
 
 class CategoryController
 {
-    private CategoryRepository $categoryRepository;
+    private CategoryService $categoryService;
     private AuthService $authService;
 
     public function __construct()
     {
-        $this->categoryRepository = new CategoryRepository();
+        $this->categoryService = new CategoryService();
         $this->authService = new AuthService();
     }
 
     public function index(): void
     {
-        $user = $this->authService->getCurrentUser();
-        $categories = $this->categoryRepository->findAll();
-
-        $success = $_SESSION['success'] ?? null;
-        $errors = $_SESSION['errors'] ?? [];
-        unset($_SESSION['success'], $_SESSION['errors']);
-
         View::render('admin/categories/index.twig', [
-            'user' => $user,
-            'categories' => $categories,
-            'success' => $success,
-            'errors' => $errors
+            'user' => $this->authService->getCurrentUser(),
+            'categories' => $this->categoryService->getAllCategories(),
         ]);
     }
 
-    
     public function create(): void
     {
-        $user = $this->authService->getCurrentUser();
-        $errors = $_SESSION['errors'] ?? [];
-        unset($_SESSION['errors']);
-
         View::render('admin/categories/create.twig', [
-            'user' => $user,
-            'errors' => $errors
+            'user' => $this->authService->getCurrentUser(),
         ]);
     }
 
-    
     public function store(): void
     {
-        $errors = [];
+        $name = trim($_POST['name'] ?? '');
+        $description = trim($_POST['description'] ?? '') ?: null;
 
-        
-        if (empty($_POST['name']) || strlen(trim($_POST['name'])) < 2) {
-            $errors[] = "Category name must be at least 2 characters";
-        }
-
-        if (!empty($errors)) {
-            $_SESSION['errors'] = $errors;
+        if (strlen($name) < 2) {
+            $_SESSION['errors'] = ["Category name must be at least 2 characters"];
             header('Location: /admin/categories/create');
             exit;
         }
 
-        
-        $name = htmlspecialchars(trim($_POST['name']), ENT_QUOTES, 'UTF-8');
-        $description = !empty($_POST['description']) 
-            ? htmlspecialchars(trim($_POST['description']), ENT_QUOTES, 'UTF-8') 
-            : null;
-
-        $success = $this->categoryRepository->create([
-            'name' => $name,
-            'description' => $description
-        ]);
-
-        if ($success) {
-            $_SESSION['success'] = "Category created successfully!";
-        } else {
-            $_SESSION['errors'] = ["Failed to create category"];
-        }
-
+        $created = $this->categoryService->createCategory($name, $description);
+        $_SESSION[$created ? 'success' : 'errors'] = $created
+            ? "Category created successfully!"
+            : ["Failed to create category. It might already exist."];
         header('Location: /admin/categories');
         exit;
     }
 
-    
-    public function edit(int $id): void
+    public function edit(string $name): void
     {
-        $user = $this->authService->getCurrentUser();
-        $category = $this->categoryRepository->findById($id);
-
+        $category = $this->categoryService->getCategory($name);
         if (!$category) {
             $_SESSION['errors'] = ["Category not found"];
             header('Location: /admin/categories');
             exit;
         }
 
-        $errors = $_SESSION['errors'] ?? [];
-        unset($_SESSION['errors']);
-
         View::render('admin/categories/edit.twig', [
-            'user' => $user,
+            'user' => $this->authService->getCurrentUser(),
             'category' => $category,
-            'errors' => $errors
         ]);
     }
 
-    
-    public function update(int $id): void
+    public function update(string $name): void
     {
-        $errors = [];
+        $newName = trim($_POST['name'] ?? '');
+        $description = trim($_POST['description'] ?? '') ?: null;
 
-        
-        if (empty($_POST['name']) || strlen(trim($_POST['name'])) < 2) {
-            $errors[] = "Category name must be at least 2 characters";
-        }
-
-        if (!empty($errors)) {
-            $_SESSION['errors'] = $errors;
-            header("Location: /admin/categories/edit/$id");
+        if (strlen($newName) < 2) {
+            $_SESSION['errors'] = ["Category name must be at least 2 characters"];
+            header('Location: /admin/categories/' . urlencode($name) . '/edit');
             exit;
         }
 
-        
-        $name = htmlspecialchars(trim($_POST['name']), ENT_QUOTES, 'UTF-8');
-        $description = !empty($_POST['description']) 
-            ? htmlspecialchars(trim($_POST['description']), ENT_QUOTES, 'UTF-8') 
-            : null;
-
-        $success = $this->categoryRepository->update($id, [
-            'name' => $name,
-            'description' => $description
-        ]);
-
-        if ($success) {
-            $_SESSION['success'] = "Category updated successfully!";
-        } else {
-            $_SESSION['errors'] = ["Failed to update category"];
-        }
-
+        $success = $this->categoryService->updateCategory($name, $newName, $description);
+        $_SESSION[$success ? 'success' : 'errors'] = $success
+            ? "Category updated successfully!"
+            : ["Failed to update category. The new name might already exist."];
         header('Location: /admin/categories');
         exit;
     }
 
-    
-    public function delete(int $id): void
+    public function delete(string $name): void
     {
-        $success = $this->categoryRepository->softDelete($id);
-
-        if ($success) {
-            $_SESSION['success'] = "Category archived successfully!";
-        } else {
-            $_SESSION['errors'] = ["Failed to archive category"];
-        }
-
-        header('Location: /admin/categories');
-        exit;
-    }
-
-    
-    public function restore(int $id): void
-    {
-        $success = $this->categoryRepository->restore($id);
-
-        if ($success) {
-            $_SESSION['success'] = "Category restored successfully!";
-        } else {
-            $_SESSION['errors'] = ["Failed to restore category"];
-        }
-
+        $success = $this->categoryService->deleteCategory($name);
+        $_SESSION[$success ? 'success' : 'errors'] = $success
+            ? "Category deleted successfully!"
+            : ["Failed to delete category: it still has job offers"];
         header('Location: /admin/categories');
         exit;
     }

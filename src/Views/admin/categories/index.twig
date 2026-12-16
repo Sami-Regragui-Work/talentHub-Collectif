@@ -1,0 +1,27 @@
+{% extends "layout.twig" %}
+{% block title %}Categorys - Talent HUB{% endblock %}
+{% block content %}
+    <div class="flex justify-between items-center mb-6">
+        <h1 class="text-3xl font-bold text-white">Categorys</h1>
+        <a href="/admin/categories/create" class="bg-green-700 hover:bg-green-800 text-white font-medium py-2 px-5 rounded-lg border border-green-600 transition-all duration-200">New category</a>
+    </div>
+    <div class="space-y-3">
+        {% for category in categories %}
+            <article class="bg-gray-800/90 backdrop-blur-sm rounded-xl p-6 shadow-2xl border-2 border-gray-700/50 flex flex-wrap justify-between items-center gap-3">
+                <div>
+                    <span class="text-white font-medium">{{ category.name }}</span>
+                    {% if category.description is defined and category.description %}
+                        <span class="text-gray-400 text-sm"> &middot; {{ category.description }}</span>
+                    {% endif %}
+                </div>
+                <span class="flex gap-3">
+                    <a href="/admin/categories/{{ category.name|url_encode }}/edit" class="bg-gray-700 hover:bg-gray-600 text-white font-medium py-2 px-5 rounded-lg border border-gray-600 transition-all duration-200">Edit</a>
+                    <form method="POST" action="/admin/categories/{{ category.name|url_encode }}/delete" class="inline"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                        <button type="submit" class="bg-red-700 hover:bg-red-800 text-white font-medium py-2 px-5 rounded-lg border border-red-600 transition-all duration-200">Delete</button></form>
+                </span>
+            </article>
+        {% else %}
+            <p class="text-gray-400">No categories yet.</p>
+        {% endfor %}
+    </div>
+{% endblock %}

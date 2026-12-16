@@ -60,6 +60,6 @@ class RecruiterService
     public function canPublishJobs(int $userId): bool
     {
         $recruiter = $this->recruiterRepo->findById($userId);
-        return $recruiter && $recruiter->canPublishJobOffers();
+        return $recruiter && $recruiter->canPublishJobs();
     }
 }

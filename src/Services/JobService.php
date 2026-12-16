@@ -2,11 +2,12 @@
 
 namespace App\Services;
 
-use App\Models\JobOffer;
-use App\Repositories\JobRepository;
+use App\Models\Job;
 use App\Repositories\CategoryRepository;
+use App\Repositories\JobRepository;
 use App\Repositories\RecruiterRepository;
 use App\Repositories\TagRepository;
+use PDO;
 
 class JobService
 {
@@ -30,32 +31,34 @@ class JobService
         string $categoryName,
         int $recruiterId,
         array $tagNames = []
-    ): ?JobOffer {
-        
-        $category = $this->categoryRepo->findByName($categoryName);
-        if (!$category) {
+    ): ?Job {
+        if (!$this->categoryRepo->findByName($categoryName)) {
+            return null;
+        }
+        if (!$this->recruiterRepo->findById($recruiterId)) {
             return null;
         }
 
-        
-        $recruiter = $this->recruiterRepo->findById($recruiterId);
-        if (!$recruiter) {
+        $job = $this->jobRepo->create([
+            'title' => $title,
+            'description' => $description,
+            'salary' => $salary,
+            'category_name' => $categoryName,
+            'recruiter_id' => $recruiterId,
+        ], [
+            PDO::PARAM_STR,
+            PDO::PARAM_STR,
+            $salary === null ? PDO::PARAM_NULL : PDO::PARAM_STR,
+            PDO::PARAM_STR,
+            PDO::PARAM_INT,
+        ]);
+
+        if (!$job) {
             return null;
         }
 
-        
-        $jobId = $this->jobRepo->create($title, $description, $salary, $categoryName, $recruiterId);
-        
-        if (!$jobId) {
-            return null;
-        }
-
-        
-        if (!empty($tagNames)) {
-            $this->jobRepo->attachTags($jobId, $tagNames);
-        }
-
-        return $this->jobRepo->findById($jobId);
+        $this->jobRepo->attachTags($job->getId(), $this->existingTags($tagNames));
+        return $this->jobRepo->findById($job->getId());
     }
 
     public function updateJob(
@@ -66,30 +69,38 @@ class JobService
         string $categoryName,
         array $tagNames = []
     ): bool {
-        
-        $category = $this->categoryRepo->findByName($categoryName);
-        if (!$category) {
+        if (!$this->categoryRepo->findByName($categoryName)) {
             return false;
         }
 
-        $success = $this->jobRepo->update($jobId, $title, $description, $salary, $categoryName);
-        
-        if ($success) {
-            
-            $this->jobRepo->syncTags($jobId, $tagNames);
+        $job = $this->jobRepo->update($jobId, [
+            'title' => $title,
+            'description' => $description,
+            'salary' => $salary,
+            'category_name' => $categoryName,
+        ], [
+            PDO::PARAM_STR,
+            PDO::PARAM_STR,
+            $salary === null ? PDO::PARAM_NULL : PDO::PARAM_STR,
+            PDO::PARAM_STR,
+        ]);
+
+        if (!$job) {
+            return false;
         }
 
-        return $success;
+        $this->jobRepo->syncTags($jobId, $this->existingTags($tagNames));
+        return true;
     }
 
     public function archiveJob(int $jobId): bool
     {
-        return $this->jobRepo->archive($jobId);
+        return $this->jobRepo->archive($jobId) !== null;
     }
 
     public function restoreJob(int $jobId): bool
     {
-        return $this->jobRepo->restore($jobId);
+        return $this->jobRepo->restore($jobId) !== null;
     }
 
     public function deleteJob(int $jobId): bool
@@ -114,7 +125,7 @@ class JobService
 
     public function getJobsByCategory(string $categoryName): array
     {
-        return $this->jobRepo->findByCategory($categoryName);
+        return $this->jobRepo->findByCategoryName($categoryName);
     }
 
     public function searchJobs(?string $keyword = null, ?string $categoryName = null, array $tagNames = []): array
@@ -122,8 +133,17 @@ class JobService
         return $this->jobRepo->search($keyword, $categoryName, $tagNames);
     }
 
-    public function getJobWithDetails(int $jobId): ?JobOffer
+    public function getJobWithDetails(int $jobId): ?Job
     {
         return $this->jobRepo->findById($jobId);
+    }
+
+    /** Keep only tags that exist, so unknown names cannot break the pivot FK. */
+    private function existingTags(array $tagNames): array
+    {
+        return array_values(array_filter(
+            array_unique(array_map('trim', $tagNames)),
+            fn($name) => $name !== '' && $this->tagRepo->exists($name)
+        ));
     }
 }

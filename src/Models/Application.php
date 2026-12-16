@@ -10,6 +10,7 @@ class Application
     private ?CV $cv;
     private string $status;
     private readonly DateTimeImmutable $appliedAt;
+    private ?string $coverLetter;
     private User $candidate;
     private Job $job;
 
@@ -18,6 +19,7 @@ class Application
         $this->id = (int) $data['id'];
         $this->status = (string) $data['status'];
         $this->appliedAt = new DateTimeImmutable($data['applied_at']);
+        $this->coverLetter = $data['cover_letter'] ?? null;
         $this->candidate = $candidate;
         $this->job = $job;
         $this->cv = $cv;
@@ -36,6 +38,11 @@ class Application
     public function getStatus(): string
     {
         return $this->status;
+    }
+
+    public function getCoverLetter(): ?string
+    {
+        return $this->coverLetter;
     }
 
     public function getCandidate(): User

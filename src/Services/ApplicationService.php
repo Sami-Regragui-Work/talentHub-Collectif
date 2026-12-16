@@ -6,72 +6,63 @@ use App\Models\Application;
 use App\Repositories\ApplicationRepository;
 use App\Repositories\JobRepository;
 use App\Repositories\UserRepository;
-use App\Repositories\CvRepository;
+use PDO;
 
 class ApplicationService
 {
     private ApplicationRepository $applicationRepo;
     private JobRepository $jobRepo;
     private UserRepository $userRepo;
-    private CvRepository $cvRepo;
 
     public function __construct()
     {
         $this->applicationRepo = new ApplicationRepository();
         $this->jobRepo = new JobRepository();
         $this->userRepo = new UserRepository();
-        $this->cvRepo = new CvRepository();
     }
 
-    public function apply(int $userId, int $jobOfferId, ?int $cvId = null): ?Application
-    {
-        
-        $user = $this->userRepo->findById($userId);
-        if (!$user) {
+    public function apply(
+        int $userId,
+        int $jobOfferId,
+        ?int $cvId = null,
+        ?string $coverLetter = null
+    ): ?Application {
+        if (!$this->userRepo->findById($userId)) {
             return null;
         }
-
 
         $job = $this->jobRepo->findById($jobOfferId);
         if (!$job || !$job->isActive()) {
             return null;
         }
 
-        
-        if ($this->applicationRepo->hasApplied($userId, $jobOfferId)) {
+        if ($this->applicationRepo->hasUserApplied($userId, $jobOfferId)) {
             return null;
         }
 
-        
-        $applicationId = $this->applicationRepo->create($userId, $jobOfferId, $cvId);
-        
-        if (!$applicationId) {
-            return null;
-        }
-
-        return $this->applicationRepo->findById($applicationId);
+        return $this->applicationRepo->create([
+            'user_id' => $userId,
+            'job_offer_id' => $jobOfferId,
+            'cv_id' => $cvId,
+            'cover_letter' => $coverLetter,
+            'status' => 'pending',
+        ], [
+            PDO::PARAM_INT,
+            PDO::PARAM_INT,
+            $cvId === null ? PDO::PARAM_NULL : PDO::PARAM_INT,
+            $coverLetter === null ? PDO::PARAM_NULL : PDO::PARAM_STR,
+            PDO::PARAM_STR,
+        ]);
     }
 
     public function acceptApplication(int $applicationId): bool
     {
-        $application = $this->applicationRepo->findById($applicationId);
-        if (!$application) {
-            return false;
-        }
-
-        $application->accept();
-        return $this->applicationRepo->updateStatus($applicationId, 'accepted');
+        return $this->applicationRepo->updateStatus($applicationId, 'accepted') !== null;
     }
 
     public function rejectApplication(int $applicationId): bool
     {
-        $application = $this->applicationRepo->findById($applicationId);
-        if (!$application) {
-            return false;
-        }
-
-        $application->reject();
-        return $this->applicationRepo->updateStatus($applicationId, 'rejected');
+        return $this->applicationRepo->updateStatus($applicationId, 'rejected') !== null;
     }
 
     public function getApplicationsByCandidate(int $userId): array
@@ -101,19 +92,17 @@ class ApplicationService
 
     public function hasApplied(int $userId, int $jobOfferId): bool
     {
-        return $this->applicationRepo->hasApplied($userId, $jobOfferId);
+        return $this->applicationRepo->hasUserApplied($userId, $jobOfferId);
     }
 
     public function withdrawApplication(int $applicationId, int $userId): bool
     {
         $application = $this->applicationRepo->findById($applicationId);
-        
-        
+
         if (!$application || $application->getCandidate()->getId() !== $userId) {
             return false;
         }
 
-        
         if (!$application->isPending()) {
             return false;
         }

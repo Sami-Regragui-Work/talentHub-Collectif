@@ -14,44 +14,39 @@ class CategoryService
         $this->categoryRepo = new CategoryRepository();
     }
 
-    public function createCategory(string $name): ?Category
+    public function createCategory(string $name, ?string $description = null): ?Category
     {
-        
         if ($this->categoryRepo->findByName($name)) {
             return null;
         }
 
-        $success = $this->categoryRepo->create($name);
-        if (!$success) {
-            return null;
-        }
-
-        return $this->categoryRepo->findByName($name);
+        return $this->categoryRepo->create([
+            'name' => $name,
+            'description' => $description,
+        ]);
     }
 
-    public function updateCategory(string $oldName, string $newName): bool
+    public function updateCategory(string $oldName, string $newName, ?string $description = null): bool
     {
-        
         if (!$this->categoryRepo->findByName($oldName)) {
             return false;
         }
-
 
         if ($oldName !== $newName && $this->categoryRepo->findByName($newName)) {
             return false;
         }
 
-        return $this->categoryRepo->update($oldName, $newName);
+        return $this->categoryRepo->rename($oldName, $newName, $description);
     }
 
+    /** A category that still has job offers cannot be deleted. */
     public function deleteCategory(string $name): bool
     {
-        
         if ($this->categoryRepo->hasJobs($name)) {
             return false;
         }
 
-        return $this->categoryRepo->delete($name);
+        return $this->categoryRepo->deleteByName($name);
     }
 
     public function getAllCategories(): array

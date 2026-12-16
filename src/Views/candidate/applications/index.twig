@@ -1,0 +1,29 @@
+{% extends "layout.twig" %}
+{% block title %}My applications - Talent HUB{% endblock %}
+{% block content %}
+    <h1 class="text-3xl font-bold text-white mb-6">My applications</h1>
+    <div class="space-y-4">
+        {% for application in applications %}
+            <article class="bg-gray-800/90 backdrop-blur-sm rounded-xl p-6 shadow-2xl border-2 border-gray-700/50">
+                <div class="flex flex-wrap justify-between gap-2">
+                    <h2 class="text-xl font-semibold text-white">
+                        <a href="/jobs/{{ application.job.id }}" class="hover:text-blue-300">{{ application.job.title }}</a>
+                    </h2>
+                    <span class="text-xs rounded-full px-3 py-1 {% if application.status == 'accepted' %}bg-green-900 text-green-300{% elseif application.status == 'rejected' %}bg-red-900 text-red-300{% else %}bg-yellow-900 text-yellow-300{% endif %}">{{ application.status }}</span>
+                </div>
+                <p class="text-gray-400 text-sm mt-1">
+                    {{ application.job.recruiter.companyName }} &middot; applied {{ application.appliedAt|date('Y-m-d') }}
+                    {% if application.cv %} &middot; <a href="/applications/{{ application.id }}/cv" class="text-blue-400 hover:text-blue-300">Download my CV</a>{% endif %}
+                </p>
+                {% if application.coverLetter %}<p class="text-gray-300 mt-3">{{ application.coverLetter }}</p>{% endif %}
+                {% if application.status == 'pending' %}
+                    <form method="POST" action="/candidate/applications/{{ application.id }}/withdraw" class="mt-4"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                        <button type="submit" class="bg-red-700 hover:bg-red-800 text-white font-medium py-2 px-5 rounded-lg border border-red-600 transition-all duration-200">Withdraw application</button>
+                    </form>
+                {% endif %}
+            </article>
+        {% else %}
+            <p class="text-gray-400">No applications yet. <a href="/jobs" class="text-blue-400 hover:text-blue-300">Browse job offers</a></p>
+        {% endfor %}
+    </div>
+{% endblock %}

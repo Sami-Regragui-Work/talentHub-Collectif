@@ -16,37 +16,29 @@ class TagService
 
     public function createTag(string $name): ?Tag
     {
-        
         if ($this->tagRepo->findByName($name)) {
             return null;
         }
 
-        $success = $this->tagRepo->create($name);
-        if (!$success) {
-            return null;
-        }
-
-        return $this->tagRepo->findByName($name);
+        return $this->tagRepo->create(['name' => $name]);
     }
 
     public function updateTag(string $oldName, string $newName): bool
     {
-        
         if (!$this->tagRepo->findByName($oldName)) {
             return false;
         }
 
-        
         if ($oldName !== $newName && $this->tagRepo->findByName($newName)) {
             return false;
         }
 
-        return $this->tagRepo->update($oldName, $newName);
+        return $this->tagRepo->rename($oldName, $newName);
     }
 
     public function deleteTag(string $name): bool
     {
-        return $this->tagRepo->delete($name);
+        return $this->tagRepo->deleteByName($name);
     }
 
     public function getAllTags(): array

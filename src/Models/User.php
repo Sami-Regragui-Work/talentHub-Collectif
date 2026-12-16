@@ -13,6 +13,10 @@ class User
     private readonly DateTimeImmutable $created_at;
     private ?DateTimeImmutable $updated_at;
 
+    private ?string $headline;
+    private ?string $skills;
+    private ?float $salaryExpectation;
+
     private readonly Role $role;
 
     public function __construct(array $data, Role $role)
@@ -23,6 +27,10 @@ class User
         $this->setPassword((string) $data["password"]);
         $this->created_at = new DateTimeImmutable($data["created_at"]);
         $this->updated_at = isset($data["updated_at"]) ? new DateTimeImmutable($data["updated_at"]) : null;
+
+        $this->headline = $data["headline"] ?? null;
+        $this->skills = $data["skills"] ?? null;
+        $this->salaryExpectation = isset($data["salary_expectation"]) ? (float) $data["salary_expectation"] : null;
 
         $this->role = $role;
     }
@@ -54,6 +62,25 @@ class User
     public function getUpdatedAt(): ?DateTimeImmutable
     {
         return $this->updated_at;
+    }
+
+    public function getHeadline(): ?string
+    {
+        return $this->headline;
+    }
+    public function getSkills(): ?string
+    {
+        return $this->skills;
+    }
+    /** @return string[] */
+    public function getSkillList(): array
+    {
+        if (!$this->skills) return [];
+        return array_values(array_filter(array_map('trim', explode(',', $this->skills))));
+    }
+    public function getSalaryExpectation(): ?float
+    {
+        return $this->salaryExpectation;
     }
 
     public function setId(int $id): void

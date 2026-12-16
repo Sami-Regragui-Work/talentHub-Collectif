@@ -1,0 +1,44 @@
+{% extends "layout.twig" %}
+{% block title %}Applications - Talent HUB{% endblock %}
+{% block content %}
+    <h1 class="text-3xl font-bold text-white mb-6">Applications for {{ job.title }}</h1>
+    <div class="space-y-4">
+        {% for application in applications %}
+            <article class="bg-gray-800/90 backdrop-blur-sm rounded-xl p-6 shadow-2xl border-2 border-gray-700/50">
+                <div class="flex flex-wrap justify-between gap-2">
+                    <h2 class="text-xl font-semibold text-white">
+                        <a href="/recruiter/applications/{{ application.id }}" class="hover:text-blue-300">{{ application.candidate.name }}</a>
+                    </h2>
+                    <span class="text-xs rounded-full px-3 py-1 {% if application.status == 'accepted' %}bg-green-900 text-green-300{% elseif application.status == 'rejected' %}bg-red-900 text-red-300{% else %}bg-yellow-900 text-yellow-300{% endif %}">{{ application.status }}</span>
+                </div>
+                <p class="text-gray-400 text-sm mt-1">
+                    {{ application.job.title }} &middot; {{ application.candidate.email }}
+                    {% if application.candidate.headline %} &middot; {{ application.candidate.headline }}{% endif %}
+                    &middot; applied {{ application.appliedAt|date('Y-m-d') }}
+                </p>
+                {% if application.candidate.skills %}<p class="text-gray-300 text-sm mt-2">Skills: {{ application.candidate.skills }}</p>{% endif %}
+                <div class="flex flex-wrap gap-3 mt-4">
+                    <a href="/recruiter/applications/{{ application.id }}" class="bg-blue-700 hover:bg-blue-800 text-white font-medium py-2 px-5 rounded-lg border border-blue-600 transition-all duration-200">View</a>
+                    {% if application.cv %}<a href="/applications/{{ application.id }}/cv" class="bg-gray-700 hover:bg-gray-600 text-white font-medium py-2 px-5 rounded-lg border border-gray-600 transition-all duration-200">Download CV</a>{% endif %}
+                    {% if application.status != 'accepted' %}
+                        <form method="POST" action="/recruiter/applications/{{ application.id }}/accept" class="inline"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                            <input type="hidden" name="back" value="job">
+                            <button type="submit" class="bg-green-700 hover:bg-green-800 text-white font-medium py-2 px-5 rounded-lg border border-green-600 transition-all duration-200">Accept</button></form>
+                    {% endif %}
+                    {% if application.status != 'rejected' %}
+                        <form method="POST" action="/recruiter/applications/{{ application.id }}/reject" class="inline"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                            <input type="hidden" name="back" value="job">
+                            <button type="submit" class="bg-red-700 hover:bg-red-800 text-white font-medium py-2 px-5 rounded-lg border border-red-600 transition-all duration-200">Reject</button></form>
+                    {% endif %}
+                    {% if application.status != 'pending' %}
+                        <form method="POST" action="/recruiter/applications/{{ application.id }}/pending" class="inline"><input type="hidden" name="_csrf" value="{{ csrf_token }}">
+                            <input type="hidden" name="back" value="job">
+                            <button type="submit" class="bg-gray-700 hover:bg-gray-600 text-white font-medium py-2 px-5 rounded-lg border border-gray-600 transition-all duration-200">Back to pending</button></form>
+                    {% endif %}
+                </div>
+            </article>
+        {% else %}
+            <p class="text-gray-400">No applications received yet.</p>
+        {% endfor %}
+    </div>
+{% endblock %}

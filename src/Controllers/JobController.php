@@ -2,18 +2,21 @@
 
 namespace App\Controllers;
 
-use App\Repositories\JobRepository;
+use App\Repositories\ApplicationRepository;
 use App\Repositories\CategoryRepository;
+use App\Repositories\JobRepository;
 use App\Repositories\TagRepository;
 use App\Services\AuthService;
+use App\Services\JobService;
 use App\View;
-use PDO;
 
 class JobController
 {
     private JobRepository $jobRepository;
     private CategoryRepository $categoryRepository;
     private TagRepository $tagRepository;
+    private ApplicationRepository $applicationRepository;
+    private JobService $jobService;
     private AuthService $authService;
 
     public function __construct()
@@ -21,280 +24,276 @@ class JobController
         $this->jobRepository = new JobRepository();
         $this->categoryRepository = new CategoryRepository();
         $this->tagRepository = new TagRepository();
+        $this->applicationRepository = new ApplicationRepository();
+        $this->jobService = new JobService();
         $this->authService = new AuthService();
     }
 
-
+    /** Public catalogue with keyword / category / tag filters (AJAX-friendly). */
     public function index(): void
     {
-        $user = $this->authService->getCurrentUser();
-        $jobs = $this->jobRepository->findActive();
-        $categories = $this->categoryRepository->findAll();
-        $tags = $this->tagRepository->findAll();
+        $keyword = trim($_GET['q'] ?? '') ?: null;
+        $category = trim($_GET['category'] ?? '') ?: null;
+        $tags = array_values(array_filter(array_map(
+            'trim',
+            (array) ($_GET['tags'] ?? [])
+        )));
+
+        $jobs = $this->jobRepository->search($keyword, $category, $tags);
+
+        if (($_GET['format'] ?? '') === 'json') {
+            header('Content-Type: application/json');
+            echo json_encode(array_map(fn($job) => [
+                'id' => $job->getId(),
+                'title' => $job->getTitle(),
+                'description' => $job->getDescription(),
+                'salary' => $job->getSalary(),
+                'category' => $job->getCategory()->getName(),
+                'company' => $job->getRecruiter()->getCompanyName(),
+                'tags' => array_map(fn($t) => $t->getName(), $job->getTags()),
+                'created_at' => $job->getCreatedAt()->format('Y-m-d'),
+            ], $jobs));
+            return;
+        }
 
         View::render('jobs/index.twig', [
-            'user' => $user,
+            'user' => $this->authService->getCurrentUser(),
             'jobs' => $jobs,
-            'categories' => $categories,
-            'tags' => $tags
+            'categories' => $this->categoryRepository->findAll(),
+            'tags' => $this->tagRepository->findAll(),
+            'filters' => ['q' => $keyword ?? '', 'category' => $category ?? '', 'tags' => $tags],
         ]);
     }
 
-
     public function show(int $id): void
     {
-        $user = $this->authService->getCurrentUser();
         $job = $this->jobRepository->findById($id);
 
-        if (!$job || $job['deleted_at'] !== null) {
+        if (!$job || $job->getIsArchived()) {
             $_SESSION['errors'] = ["Job not found"];
             header('Location: /jobs');
             exit;
         }
 
+        $user = $this->authService->getCurrentUser();
+        $hasApplied = $user
+            && $user->getRole()->getStringName() === 'candidate'
+            && $this->applicationRepository->hasUserApplied($user->getId(), $id);
+
         View::render('jobs/show.twig', [
             'user' => $user,
-            'job' => $job
+            'job' => $job,
+            'has_applied' => $hasApplied,
         ]);
     }
-
 
     public function recruiterJobs(): void
     {
         $user = $this->authService->getCurrentUser();
-        $jobs = $this->jobRepository->findByRecruiterId($user['id']);
+        $jobs = $this->jobRepository->findByRecruiterId($user->getId());
 
-        $success = $_SESSION['success'] ?? null;
-        $errors = $_SESSION['errors'] ?? [];
-        unset($_SESSION['success'], $_SESSION['errors']);
+        $counts = [];
+        foreach ($jobs as $job) {
+            $counts[$job->getId()] = $this->applicationRepository
+                ->countByJobOfferId($job->getId());
+        }
 
         View::render('recruiter/jobs/index.twig', [
             'user' => $user,
             'jobs' => $jobs,
-            'success' => $success,
-            'errors' => $errors
+            'application_counts' => $counts,
         ]);
     }
-
 
     public function create(): void
     {
-        $user = $this->authService->getCurrentUser();
-        $categories = $this->categoryRepository->findAll();
-        $tags = $this->tagRepository->findAll();
-
-        $errors = $_SESSION['errors'] ?? [];
-        unset($_SESSION['errors']);
-
         View::render('recruiter/jobs/create.twig', [
-            'user' => $user,
-            'categories' => $categories,
-            'tags' => $tags,
-            'errors' => $errors
+            'user' => $this->authService->getCurrentUser(),
+            'categories' => $this->categoryRepository->findAll(),
+            'tags' => $this->tagRepository->findAll(),
+            'old' => $this->pullOld(),
         ]);
     }
 
-
     public function store(): void
     {
-        $errors = [];
         $user = $this->authService->getCurrentUser();
-
-        if (empty($_POST['title']) || strlen(trim($_POST['title'])) < 5) {
-            $errors[] = "Job title must be at least 5 characters";
-        }
-        if (empty($_POST['description']) || strlen(trim($_POST['description'])) < 20) {
-            $errors[] = "Job description must be at least 20 characters";
-        }
-        if (empty($_POST['category_name'])) {
-            $errors[] = "Category is required";
-        }
+        [$data, $errors] = $this->validateJobInput();
 
         if (!empty($errors)) {
             $_SESSION['errors'] = $errors;
+            $_SESSION['old'] = $data;
             header('Location: /recruiter/jobs/create');
             exit;
         }
 
-        $jobData = [
-            'title' => htmlspecialchars(trim($_POST['title']), ENT_QUOTES, 'UTF-8'),
-            'description' => htmlspecialchars(trim($_POST['description']), ENT_QUOTES, 'UTF-8'),
-            'salary' => !empty($_POST['salary']) ? (float)$_POST['salary'] : null,
-            'category_name' => htmlspecialchars(trim($_POST['category_name']), ENT_QUOTES, 'UTF-8'),
-            'recruiter_id' => $user->getId()
-        ];
-
-        $job = $this->jobRepository->create($jobData, [
-            PDO::PARAM_STR,
-            PDO::PARAM_STR,
-            isset($_POST['salary']) ? PDO::PARAM_STR : PDO::PARAM_NULL,
-            PDO::PARAM_STR,
-            PDO::PARAM_INT
-        ]);
+        $job = $this->jobService->createJob(
+            $data['title'],
+            $data['description'],
+            $data['salary'],
+            $data['category_name'],
+            $user->getId(),
+            $data['tags']
+        );
 
         if ($job) {
-            $selectedTags = $_POST['tags'] ?? [];
-            if (!empty($selectedTags)) {
-                $this->jobRepository->attachTags($job->getId(), $selectedTags);
-            }
             $_SESSION['success'] = "Job created successfully!";
             header('Location: /recruiter/jobs');
         } else {
             $_SESSION['errors'] = ["Failed to create job"];
+            $_SESSION['old'] = $data;
             header('Location: /recruiter/jobs/create');
         }
         exit;
     }
 
-
     public function edit(int $id): void
     {
         $user = $this->authService->getCurrentUser();
-        $job = $this->jobRepository->findById($id);
-
-        if (!$job || $job->getRecruiter()->getId() !== $user->getId()) {
-            $_SESSION['errors'] = ["Job not found or unauthorized"];
-            header('Location: /recruiter/jobs');
-            exit;
-        }
-
-        $categories = $this->categoryRepository->findAll();
-        $tags = $this->tagRepository->findAll();
-        $errors = $_SESSION['errors'] ?? [];
-        unset($_SESSION['errors']);
+        $job = $this->ownedJob($id, $user->getId());
 
         View::render('recruiter/jobs/edit.twig', [
             'user' => $user,
             'job' => $job,
-            'categories' => $categories,
-            'tags' => $tags,
-            'errors' => $errors
+            'categories' => $this->categoryRepository->findAll(),
+            'tags' => $this->tagRepository->findAll(),
+            'selected_tags' => array_map(fn($t) => $t->getName(), $job->getTags()),
         ]);
     }
-
 
     public function update(int $id): void
     {
-        $errors = [];
         $user = $this->authService->getCurrentUser();
+        $this->ownedJob($id, $user->getId());
 
-        $job = $this->jobRepository->findById($id);
-        if (!$job || $job->getRecruiter()->getId() !== $user->getId()) {
-            $_SESSION['errors'] = ["Job not found or unauthorized"];
-            header('Location: /recruiter/jobs');
-            exit;
-        }
-
-        if (empty($_POST['title']) || strlen(trim($_POST['title'])) < 5) {
-            $errors[] = "Job title must be at least 5 characters";
-        }
-        if (empty($_POST['description']) || strlen(trim($_POST['description'])) < 20) {
-            $errors[] = "Job description must be at least 20 characters";
-        }
-
+        [$data, $errors] = $this->validateJobInput();
         if (!empty($errors)) {
             $_SESSION['errors'] = $errors;
-            header("Location: /recruiter/jobs/edit/$id");
+            header("Location: /recruiter/jobs/$id/edit");
             exit;
         }
 
-        $jobData = [
-            'title' => htmlspecialchars(trim($_POST['title']), ENT_QUOTES, 'UTF-8'),
-            'description' => htmlspecialchars(trim($_POST['description']), ENT_QUOTES, 'UTF-8'),
-            'salary' => !empty($_POST['salary']) ? (float)$_POST['salary'] : null,
-            'category_name' => htmlspecialchars(trim($_POST['category_name']), ENT_QUOTES, 'UTF-8')
-        ];
+        $success = $this->jobService->updateJob(
+            $id,
+            $data['title'],
+            $data['description'],
+            $data['salary'],
+            $data['category_name'],
+            $data['tags']
+        );
 
-        $success = $this->jobRepository->update($id, $jobData, [
-            PDO::PARAM_STR,
-            PDO::PARAM_STR,
-            isset($_POST['salary']) ? PDO::PARAM_STR : PDO::PARAM_NULL,
-            PDO::PARAM_STR
-        ]);
-
-        if ($success) {
-            $selectedTags = $_POST['tags'] ?? [];
-            $this->jobRepository->syncTags($id, $selectedTags);
-            $_SESSION['success'] = "Job updated successfully!";
-        } else {
-            $_SESSION['errors'] = ["Failed to update job"];
-        }
-
+        $_SESSION[$success ? 'success' : 'errors'] = $success
+            ? "Job updated successfully!"
+            : ["Failed to update job"];
         header('Location: /recruiter/jobs');
         exit;
     }
 
-
+    /** Recruiter archives (soft-deletes) one of their own offers. */
     public function delete(int $id): void
     {
         $user = $this->authService->getCurrentUser();
-        $job = $this->jobRepository->findById($id);
+        $this->ownedJob($id, $user->getId());
 
-        if (!$job || $job->getRecruiter()->getId() !== $user['id']) {
-            $_SESSION['errors'] = ["Job not found or unauthorized"];
-            header('Location: /recruiter/jobs');
-            exit;
-        }
-
-        $success = $this->jobRepository->archive($id); // Changed from softDelete
-
-        if ($success) {
-            $_SESSION['success'] = "Job archived successfully!";
-        } else {
-            $_SESSION['errors'] = ["Failed to archive job"];
-        }
-
+        $success = $this->jobService->archiveJob($id);
+        $_SESSION[$success ? 'success' : 'errors'] = $success
+            ? "Job archived successfully!"
+            : ["Failed to archive job"];
         header('Location: /recruiter/jobs');
         exit;
     }
 
+    public function restoreOwn(int $id): void
+    {
+        $user = $this->authService->getCurrentUser();
+        $this->ownedJob($id, $user->getId());
+
+        $success = $this->jobService->restoreJob($id);
+        $_SESSION[$success ? 'success' : 'errors'] = $success
+            ? "Job restored successfully!"
+            : ["Failed to restore job"];
+        header('Location: /recruiter/jobs');
+        exit;
+    }
+
+    /** Admin: every offer, archived included. */
+    public function adminJobs(): void
+    {
+        View::render('admin/jobs/index.twig', [
+            'user' => $this->authService->getCurrentUser(),
+            'jobs' => $this->jobRepository->findAll(),
+        ]);
+    }
 
     public function adminArchive(int $id): void
     {
-        $success = $this->jobRepository->archive($id);
-
-        if ($success) {
-            $_SESSION['success'] = "Job archived successfully!";
-        } else {
-            $_SESSION['errors'] = ["Failed to archive job"];
-        }
-
+        $success = $this->jobService->archiveJob($id);
+        $_SESSION[$success ? 'success' : 'errors'] = $success
+            ? "Job archived successfully!"
+            : ["Failed to archive job"];
         header('Location: /admin/jobs');
         exit;
     }
-
 
     public function restore(int $id): void
     {
-        $success = $this->jobRepository->restore($id);
-
-        if ($success) {
-            $_SESSION['success'] = "Job restored successfully!";
-        } else {
-            $_SESSION['errors'] = ["Failed to restore job"];
-        }
-
+        $success = $this->jobService->restoreJob($id);
+        $_SESSION[$success ? 'success' : 'errors'] = $success
+            ? "Job restored successfully!"
+            : ["Failed to restore job"];
         header('Location: /admin/jobs');
         exit;
     }
 
+    private function ownedJob(int $id, int $recruiterId)
+    {
+        $job = $this->jobRepository->findById($id);
+        if (!$job || $job->getRecruiter()->getId() !== $recruiterId) {
+            $_SESSION['errors'] = ["Job not found or unauthorized"];
+            header('Location: /recruiter/jobs');
+            exit;
+        }
+        return $job;
+    }
 
-    // public function recommended(): void
-    // {
-    //     $user = $this->authService->getCurrentUser();
+    /** @return array{0: array, 1: string[]} */
+    private function validateJobInput(): array
+    {
+        $errors = [];
+        $salaryRaw = trim($_POST['salary'] ?? '');
 
+        $data = [
+            'title' => trim($_POST['title'] ?? ''),
+            'description' => trim($_POST['description'] ?? ''),
+            'salary' => $salaryRaw === '' ? null : (float) $salaryRaw,
+            'category_name' => trim($_POST['category_name'] ?? ''),
+            'tags' => array_values(array_filter(array_map(
+                'trim',
+                (array) ($_POST['tags'] ?? [])
+            ))),
+        ];
 
-    //     $userSkills = $this->jobRepository->getUserSkills($user['id']);
-    //     $salaryExpectation = $user['salary_expectation'] ?? null;
+        if (strlen($data['title']) < 5) {
+            $errors[] = "Job title must be at least 5 characters";
+        }
+        if (strlen($data['description']) < 20) {
+            $errors[] = "Job description must be at least 20 characters";
+        }
+        if ($data['category_name'] === ''
+            || !$this->categoryRepository->exists($data['category_name'])) {
+            $errors[] = "Valid category is required";
+        }
+        if ($salaryRaw !== '' && (!is_numeric($salaryRaw) || (float) $salaryRaw < 0)) {
+            $errors[] = "Salary must be a positive number";
+        }
 
-    //     $recommendedJobs = $this->jobRepository->findRecommendedJobs(
-    //         $userSkills,
-    //         $salaryExpectation
-    //     );
+        return [$data, $errors];
+    }
 
-    //     View::render('candidate/recommended-jobs.twig', [
-    //         'user' => $user,
-    //         'jobs' => $recommendedJobs
-    //     ]);
-    // }
+    private function pullOld(): array
+    {
+        $old = $_SESSION['old'] ?? [];
+        unset($_SESSION['old']);
+        return $old;
+    }
 }
